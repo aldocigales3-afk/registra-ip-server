@@ -10,6 +10,32 @@ const PORT = 4000;
 app.use(cors());
 app.use(express.json());
 
+app.use("/uploads", express.static(path.join(__dirname, "uploads")));
+
+// Simulación educativa de similitud de textos.
+// No es un algoritmo profesional de detección de plagio.
+function compararTextos(a, b) {
+  const palabrasA = new Set(
+    a.toLowerCase().match(/\b[\p{L}\p{N}]+\b/gu) || []
+  );
+
+  const palabrasB = new Set(
+    b.toLowerCase().match(/\b[\p{L}\p{N}]+\b/gu) || []
+  );
+
+  if (palabrasA.size === 0 && palabrasB.size === 0) {
+    return 0;
+  }
+
+  const comunes = [...palabrasA].filter(
+    (palabra) => palabrasB.has(palabra)
+  ).length;
+
+  const total = new Set([...palabrasA, ...palabrasB]).size;
+
+  return Math.round((comunes / total) * 100);
+}
+
 // Crear carpetas necesarias
 const carpetaUploads = path.join(__dirname, "uploads");
 const carpetaObras = path.join(__dirname, "data", "obras");
@@ -100,6 +126,68 @@ app.get("/obras", (req, res) => {
   } catch (error) {
     res.status(500).json({
       mensaje: "Error al consultar las obras."
+    });
+  }
+});
+
+// Consultar las 3 obras más similares a una obra específica
+app.get("/obras/:folio/similares", (req, res) => {
+  try {
+    const folioBuscado = req.params.folio;
+    const archivos = fs.readdirSync(carpetaObras);
+
+    const obras = archivos
+      .filter(nombre => nombre.endsWith(".json"))
+      .map(nombre => {
+        const contenido = fs.readFileSync(
+          path.join(carpetaObras, nombre),
+          "utf8"
+        );
+        return JSON.parse(contenido);
+      });
+
+    const obraOriginal = obras.find(
+      obra => obra.folio === folioBuscado
+    );
+
+    if (!obraOriginal) {
+      return res.status(404).json({
+        mensaje: "No se encontró la obra solicitada."
+      });
+    }
+
+    const textoOriginal =
+      (obraOriginal.titulo || "") + " " +
+      (obraOriginal.descripcion || "");
+
+    const similares = obras
+      .filter(obra => obra.folio !== folioBuscado)
+      .map(obra => {
+        const textoComparado =
+          (obra.titulo || "") + " " +
+          (obra.descripcion || "");
+
+        return {
+          ...obra,
+          porcentaje: compararTextos(
+            textoOriginal,
+            textoComparado
+          )
+        };
+      })
+      .sort((a, b) => b.porcentaje - a.porcentaje)
+      .slice(0, 3);
+
+    res.json({
+      obraOriginal,
+      similares
+    });
+
+  } catch (error) {
+    console.error(error);
+
+    res.status(500).json({
+      mensaje: "Error al comparar las obras."
     });
   }
 });

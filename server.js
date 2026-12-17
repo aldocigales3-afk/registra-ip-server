@@ -10,10 +10,24 @@ const PORT = 4000;
 app.use(cors());
 app.use(express.json());
 
-app.use("/uploads", express.static(path.join(__dirname, "uploads")));
+const carpetaUploads = path.join(__dirname, "uploads");
+const carpetaObras = path.join(__dirname, "data", "obras");
+const carpetaCasos = path.join(__dirname, "data", "casos");
+const carpetaNotificaciones = path.join(
+  __dirname,
+  "data",
+  "notificaciones"
+);
 
-// Simulación educativa de similitud de textos.
-// No es un algoritmo profesional de detección de plagio.
+// Crear carpetas necesarias
+fs.mkdirSync(carpetaUploads, { recursive: true });
+fs.mkdirSync(carpetaObras, { recursive: true });
+fs.mkdirSync(carpetaCasos, { recursive: true });
+fs.mkdirSync(carpetaNotificaciones, { recursive: true });
+
+app.use("/uploads", express.static(carpetaUploads));
+
+// Simulación educativa de similitud de textos
 function compararTextos(a, b) {
   const palabrasA = new Set(
     a.toLowerCase().match(/\b[\p{L}\p{N}]+\b/gu) || []
@@ -36,21 +50,7 @@ function compararTextos(a, b) {
   return Math.round((comunes / total) * 100);
 }
 
-// Crear carpetas necesarias
-const carpetaUploads = path.join(__dirname, "uploads");
-const carpetaObras = path.join(__dirname, "data", "obras");
-const carpetaCasos = path.join(__dirname, "data", "casos");
-const carpetaNotificaciones = path.join(
-  __dirname,
-  "data",
-  "notificaciones"
-);
-
-if (!fs.existsSync(carpetaCasos)) {
-  fs.mkdirSync(carpetaCasos, { recursive: true });
-}
-
-// Generar folios personalizados para los casos
+// Generar folios de casos
 function generarFolioCaso() {
   const archivos = fs.readdirSync(carpetaCasos);
 
@@ -68,7 +68,7 @@ function generarFolioCaso() {
   return `CASO-0400-${siguiente}`;
 }
 
-// Generar una notificación
+// Crear notificaciones
 function crearNotificacion(datos) {
   const notificacion = {
     id: Date.now().toString(),
@@ -93,11 +93,7 @@ function crearNotificacion(datos) {
   return notificacion;
 }
 
-fs.mkdirSync(carpetaUploads, { recursive: true });
-fs.mkdirSync(carpetaObras, { recursive: true });
-fs.mkdirSync(carpetaNotificaciones, { recursive: true });
-
-// Configuración de Multer
+// Configuración de archivos
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
     cb(null, carpetaUploads);
@@ -110,7 +106,7 @@ const storage = multer.diskStorage({
 
 const upload = multer({ storage });
 
-// Registrar una obra
+// REGISTRAR UNA OBRA
 app.post("/obras", upload.single("archivo"), (req, res) => {
   try {
     const { titulo, categoria, descripcion, autor } = req.body;
@@ -134,7 +130,9 @@ app.post("/obras", upload.single("archivo"), (req, res) => {
 
     const siguienteNumero = Math.max(0, ...folios) + 1;
 
-const folio = "OBRA-0400-" + String(siguienteNumero).padStart(3, "0");
+    const folio =
+      "OBRA-0400-" + String(siguienteNumero).padStart(3, "0");
+
     const obra = {
       folio,
       titulo,
@@ -145,8 +143,12 @@ const folio = "OBRA-0400-" + String(siguienteNumero).padStart(3, "0");
       fecha: new Date().toISOString()
     };
 
-const rutaJSON = path.join(carpetaObras, folio + ".json");
-    fs.writeFileSync(rutaJSON, JSON.stringify(obra, null, 2));
+    const rutaJSON = path.join(carpetaObras, folio + ".json");
+
+    fs.writeFileSync(
+      rutaJSON,
+      JSON.stringify(obra, null, 2)
+    );
 
     res.status(201).json({
       mensaje: "Obra registrada correctamente.",
@@ -154,13 +156,15 @@ const rutaJSON = path.join(carpetaObras, folio + ".json");
     });
 
   } catch (error) {
+    console.error(error);
+
     res.status(500).json({
       mensaje: "Error al registrar la obra."
     });
   }
 });
 
-// Consultar todas las obras
+// CONSULTAR TODAS LAS OBRAS
 app.get("/obras", (req, res) => {
   try {
     const archivos = fs.readdirSync(carpetaObras);
@@ -172,19 +176,22 @@ app.get("/obras", (req, res) => {
           path.join(carpetaObras, nombre),
           "utf8"
         );
+
         return JSON.parse(contenido);
       });
 
     res.json(obras);
 
   } catch (error) {
+    console.error(error);
+
     res.status(500).json({
       mensaje: "Error al consultar las obras."
     });
   }
 });
 
-// Consultar las 3 obras más similares a una obra específica
+// CONSULTAR OBRAS SIMILARES
 app.get("/obras/:folio/similares", (req, res) => {
   try {
     const folioBuscado = req.params.folio;
@@ -197,6 +204,7 @@ app.get("/obras/:folio/similares", (req, res) => {
           path.join(carpetaObras, nombre),
           "utf8"
         );
+
         return JSON.parse(contenido);
       });
 
@@ -232,21 +240,44 @@ app.get("/obras/:folio/similares", (req, res) => {
       .sort((a, b) => b.porcentaje - a.porcentaje)
       .slice(0, 3);
 
-// Generar notificaciones por similitud mayor al 70 %
-similares.forEach((obra) => {
-  if (obra.porcentaje > 70) {
-    crearNotificacion({
-      mensaje: `Se detectó ${obra.porcentaje}% de similitud entre ${obraOriginal.folio} y ${obra.folio}.`,
-      tipo: "similitud",
-      correo: null
-    });
-  }
-});
+    // Evitar notificaciones duplicadas
+    similares.forEach((obra) => {
+      if (obra.porcentaje > 70) {
+        const mensaje = `Se detectó ${obra.porcentaje}% de similitud entre ${obraOriginal.folio} y ${obra.folio}.`;
+       
+        const archivosNotificaciones = fs.readdirSync(
+          carpetaNotificaciones
+        );
 
-res.json({
-  obraOriginal,
-  similares
-});
+        const yaExiste = archivosNotificaciones.some((nombre) => {
+          if (!nombre.endsWith(".json")) return false;
+
+          const ruta = path.join(
+            carpetaNotificaciones,
+            nombre
+          );
+
+          const notificacion = JSON.parse(
+            fs.readFileSync(ruta, "utf8")
+          );
+
+          return notificacion.mensaje === mensaje;
+        });
+
+        if (!yaExiste) {
+          crearNotificacion({
+            mensaje,
+            tipo: "similitud",
+            correo: null
+          });
+        }
+      }
+    });
+
+    res.json({
+      obraOriginal,
+      similares
+    });
 
   } catch (error) {
     console.error(error);
@@ -257,12 +288,12 @@ res.json({
   }
 });
 
-// Ruta de prueba
+// RUTA DE PRUEBA
 app.get("/", (req, res) => {
   res.send("Servidor REGISTRA-IP funcionando correctamente");
 });
 
-// Consultar notificaciones
+// CONSULTAR NOTIFICACIONES
 app.get("/notificaciones", (req, res) => {
   try {
     const correo = req.query.correo;
@@ -293,7 +324,7 @@ app.get("/notificaciones", (req, res) => {
   }
 });
 
-// Marcar notificación como leída
+// MARCAR NOTIFICACIÓN COMO LEÍDA
 app.patch("/notificaciones/:id/leida", (req, res) => {
   try {
     const { id } = req.params;
@@ -332,7 +363,7 @@ app.patch("/notificaciones/:id/leida", (req, res) => {
   }
 });
 
-// Consultar todos los casos registrados
+// CONSULTAR TODOS LOS CASOS
 app.get("/casos", (req, res) => {
   try {
     const archivos = fs.readdirSync(carpetaCasos);
@@ -359,7 +390,7 @@ app.get("/casos", (req, res) => {
   }
 });
 
-// Registrar un nuevo caso de posible plagio
+// REGISTRAR UN NUEVO CASO
 app.post("/casos", (req, res) => {
   try {
     const {
@@ -414,16 +445,17 @@ app.post("/casos", (req, res) => {
   }
 });
 
-// Actualizar el estado de un caso
+// ACTUALIZAR ESTADO DE UN CASO
 app.patch("/casos/:folio/estado", (req, res) => {
   try {
     const rol = req.headers["x-rol"];
 
-if (rol !== "Moderador" && rol !== "Administrador") {
-  return res.status(403).json({
-    mensaje: "No tienes permiso para modificar casos."
-  });
-}
+    if (rol !== "Moderador" && rol !== "Administrador") {
+      return res.status(403).json({
+        mensaje: "No tienes permiso para modificar casos."
+      });
+    }
+
     const { folio } = req.params;
     const { estado } = req.body;
 
@@ -457,18 +489,19 @@ if (rol !== "Moderador" && rol !== "Administrador") {
     caso.fechaCambioEstado = new Date().toISOString();
 
     fs.writeFileSync(
-  rutaArchivo,
-  JSON.stringify(caso, null, 2),
-  "utf8"
-);
+      rutaArchivo,
+      JSON.stringify(caso, null, 2),
+      "utf8"
+    );
 
-crearNotificacion({
-  mensaje: `El caso ${caso.folio} cambió al estado: ${estado}`,
-  tipo: "cambio_estado",
-  correo: null
-});
+    crearNotificacion({
+      mensaje: `El caso ${caso.folio} cambió al estado: ${estado}`,
+      tipo: "cambio_estado",
+      correo: null
+    });
 
-res.json(caso);
+    res.json(caso);
+
   } catch (error) {
     console.error(error);
 
@@ -478,7 +511,7 @@ res.json(caso);
   }
 });
 
-// Iniciar servidor
+// INICIAR SERVIDOR
 const servidor = app.listen(PORT, () => {
   console.log("Servidor funcionando en http://localhost:4000");
 });

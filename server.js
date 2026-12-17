@@ -40,6 +40,11 @@ function compararTextos(a, b) {
 const carpetaUploads = path.join(__dirname, "uploads");
 const carpetaObras = path.join(__dirname, "data", "obras");
 const carpetaCasos = path.join(__dirname, "data", "casos");
+const carpetaNotificaciones = path.join(
+  __dirname,
+  "data",
+  "notificaciones"
+);
 
 if (!fs.existsSync(carpetaCasos)) {
   fs.mkdirSync(carpetaCasos, { recursive: true });
@@ -63,8 +68,34 @@ function generarFolioCaso() {
   return `CASO-0400-${siguiente}`;
 }
 
+// Generar una notificación
+function crearNotificacion(datos) {
+  const notificacion = {
+    id: Date.now().toString(),
+    mensaje: datos.mensaje,
+    tipo: datos.tipo,
+    correo: datos.correo || null,
+    leida: false,
+    fecha: new Date().toISOString()
+  };
+
+  const ruta = path.join(
+    carpetaNotificaciones,
+    `${notificacion.id}.json`
+  );
+
+  fs.writeFileSync(
+    ruta,
+    JSON.stringify(notificacion, null, 2),
+    "utf8"
+  );
+
+  return notificacion;
+}
+
 fs.mkdirSync(carpetaUploads, { recursive: true });
 fs.mkdirSync(carpetaObras, { recursive: true });
+fs.mkdirSync(carpetaNotificaciones, { recursive: true });
 
 // Configuración de Multer
 const storage = multer.diskStorage({
@@ -201,10 +232,21 @@ app.get("/obras/:folio/similares", (req, res) => {
       .sort((a, b) => b.porcentaje - a.porcentaje)
       .slice(0, 3);
 
-    res.json({
-      obraOriginal,
-      similares
+// Generar notificaciones por similitud mayor al 70 %
+similares.forEach((obra) => {
+  if (obra.porcentaje > 70) {
+    crearNotificacion({
+      mensaje: `Se detectó ${obra.porcentaje}% de similitud entre ${obraOriginal.folio} y ${obra.folio}.`,
+      tipo: "similitud",
+      correo: null
     });
+  }
+});
+
+res.json({
+  obraOriginal,
+  similares
+});
 
   } catch (error) {
     console.error(error);
@@ -218,6 +260,76 @@ app.get("/obras/:folio/similares", (req, res) => {
 // Ruta de prueba
 app.get("/", (req, res) => {
   res.send("Servidor REGISTRA-IP funcionando correctamente");
+});
+
+// Consultar notificaciones
+app.get("/notificaciones", (req, res) => {
+  try {
+    const correo = req.query.correo;
+
+    const archivos = fs.readdirSync(carpetaNotificaciones);
+
+    const notificaciones = archivos
+      .filter(nombre => nombre.endsWith(".json"))
+      .map(nombre => {
+        const contenido = fs.readFileSync(
+          path.join(carpetaNotificaciones, nombre),
+          "utf8"
+        );
+
+        return JSON.parse(contenido);
+      })
+      .filter(n => n.correo === correo || n.correo === null)
+      .sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
+
+    res.json(notificaciones);
+
+  } catch (error) {
+    console.error(error);
+
+    res.status(500).json({
+      mensaje: "Error al consultar notificaciones."
+    });
+  }
+});
+
+// Marcar notificación como leída
+app.patch("/notificaciones/:id/leida", (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const rutaArchivo = path.join(
+      carpetaNotificaciones,
+      `${id}.json`
+    );
+
+    if (!fs.existsSync(rutaArchivo)) {
+      return res.status(404).json({
+        mensaje: "Notificación no encontrada."
+      });
+    }
+
+    const notificacion = JSON.parse(
+      fs.readFileSync(rutaArchivo, "utf8")
+    );
+
+    notificacion.leida = true;
+
+    fs.writeFileSync(
+      rutaArchivo,
+      JSON.stringify(notificacion, null, 2),
+      "utf8"
+    );
+
+    res.json(notificacion);
+
+  } catch (error) {
+    console.error(error);
+
+    res.status(500).json({
+      mensaje: "Error al marcar la notificación."
+    });
+  }
 });
 
 // Consultar todos los casos registrados
@@ -305,6 +417,13 @@ app.post("/casos", (req, res) => {
 // Actualizar el estado de un caso
 app.patch("/casos/:folio/estado", (req, res) => {
   try {
+    const rol = req.headers["x-rol"];
+
+if (rol !== "Moderador" && rol !== "Administrador") {
+  return res.status(403).json({
+    mensaje: "No tienes permiso para modificar casos."
+  });
+}
     const { folio } = req.params;
     const { estado } = req.body;
 
@@ -338,13 +457,18 @@ app.patch("/casos/:folio/estado", (req, res) => {
     caso.fechaCambioEstado = new Date().toISOString();
 
     fs.writeFileSync(
-      rutaArchivo,
-      JSON.stringify(caso, null, 2),
-      "utf8"
-    );
+  rutaArchivo,
+  JSON.stringify(caso, null, 2),
+  "utf8"
+);
 
-    res.json(caso);
+crearNotificacion({
+  mensaje: `El caso ${caso.folio} cambió al estado: ${estado}`,
+  tipo: "cambio_estado",
+  correo: null
+});
 
+res.json(caso);
   } catch (error) {
     console.error(error);
 

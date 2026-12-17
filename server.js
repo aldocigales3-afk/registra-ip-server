@@ -39,6 +39,29 @@ function compararTextos(a, b) {
 // Crear carpetas necesarias
 const carpetaUploads = path.join(__dirname, "uploads");
 const carpetaObras = path.join(__dirname, "data", "obras");
+const carpetaCasos = path.join(__dirname, "data", "casos");
+
+if (!fs.existsSync(carpetaCasos)) {
+  fs.mkdirSync(carpetaCasos, { recursive: true });
+}
+
+// Generar folios personalizados para los casos
+function generarFolioCaso() {
+  const archivos = fs.readdirSync(carpetaCasos);
+
+  const numeroMayor = archivos
+    .filter(nombre => nombre.endsWith(".json"))
+    .map(nombre => {
+      const folio = nombre.replace(".json", "");
+      const partes = folio.split("-");
+      return Number(partes[2]) || 0;
+    })
+    .reduce((mayor, numero) => Math.max(mayor, numero), 0);
+
+  const siguiente = String(numeroMayor + 1).padStart(3, "0");
+
+  return `CASO-0400-${siguiente}`;
+}
 
 fs.mkdirSync(carpetaUploads, { recursive: true });
 fs.mkdirSync(carpetaObras, { recursive: true });
@@ -197,7 +220,149 @@ app.get("/", (req, res) => {
   res.send("Servidor REGISTRA-IP funcionando correctamente");
 });
 
+// Consultar todos los casos registrados
+app.get("/casos", (req, res) => {
+  try {
+    const archivos = fs.readdirSync(carpetaCasos);
+
+    const casos = archivos
+      .filter(nombre => nombre.endsWith(".json"))
+      .map(nombre => {
+        const contenido = fs.readFileSync(
+          path.join(carpetaCasos, nombre),
+          "utf8"
+        );
+
+        return JSON.parse(contenido);
+      });
+
+    res.json(casos);
+
+  } catch (error) {
+    console.error(error);
+
+    res.status(500).json({
+      mensaje: "Error al consultar los casos."
+    });
+  }
+});
+
+// Registrar un nuevo caso de posible plagio
+app.post("/casos", (req, res) => {
+  try {
+    const {
+      folioObraOriginal,
+      folioObraSospechosa,
+      porcentajeSimilitud
+    } = req.body;
+
+    if (
+      !folioObraOriginal ||
+      !folioObraSospechosa ||
+      porcentajeSimilitud === undefined ||
+      !Number.isFinite(Number(porcentajeSimilitud))
+    ) {
+      return res.status(400).json({
+        mensaje: "Faltan datos para registrar el caso."
+      });
+    }
+
+    const folio = generarFolioCaso();
+    const fechaActual = new Date().toISOString();
+
+    const nuevoCaso = {
+      folio,
+      folioObraOriginal,
+      folioObraSospechosa,
+      porcentajeSimilitud: Number(porcentajeSimilitud),
+      estado: "Reportado",
+      fechaReporte: fechaActual,
+      fechaCambioEstado: fechaActual
+    };
+
+    const rutaArchivo = path.join(
+      carpetaCasos,
+      `${folio}.json`
+    );
+
+    fs.writeFileSync(
+      rutaArchivo,
+      JSON.stringify(nuevoCaso, null, 2),
+      "utf8"
+    );
+
+    res.status(201).json(nuevoCaso);
+
+  } catch (error) {
+    console.error(error);
+
+    res.status(500).json({
+      mensaje: "Error al registrar el caso."
+    });
+  }
+});
+
+// Actualizar el estado de un caso
+app.patch("/casos/:folio/estado", (req, res) => {
+  try {
+    const { folio } = req.params;
+    const { estado } = req.body;
+
+    const rutaArchivo = path.join(
+      carpetaCasos,
+      `${folio}.json`
+    );
+
+    if (!fs.existsSync(rutaArchivo)) {
+      return res.status(404).json({
+        mensaje: "El caso no existe."
+      });
+    }
+
+    const caso = JSON.parse(
+      fs.readFileSync(rutaArchivo, "utf8")
+    );
+
+    const transicionesPermitidas = {
+      "Reportado": "En revisión",
+      "En revisión": "Resuelto"
+    };
+
+    if (transicionesPermitidas[caso.estado] !== estado) {
+      return res.status(400).json({
+        mensaje: "No se permite ese cambio de estado."
+      });
+    }
+
+    caso.estado = estado;
+    caso.fechaCambioEstado = new Date().toISOString();
+
+    fs.writeFileSync(
+      rutaArchivo,
+      JSON.stringify(caso, null, 2),
+      "utf8"
+    );
+
+    res.json(caso);
+
+  } catch (error) {
+    console.error(error);
+
+    res.status(500).json({
+      mensaje: "Error al actualizar el estado del caso."
+    });
+  }
+});
+
 // Iniciar servidor
-app.listen(PORT, () => {
+const servidor = app.listen(PORT, () => {
   console.log("Servidor funcionando en http://localhost:4000");
+});
+
+servidor.on("close", () => {
+  console.log("El servidor se ha cerrado.");
+});
+
+servidor.on("error", (error) => {
+  console.log("Error del servidor:", error);
 });
